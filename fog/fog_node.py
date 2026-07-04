@@ -66,8 +66,11 @@ class FogNode:
             mean = statistics.fmean(hist)
             stdev = statistics.pstdev(hist) or 1e-6
             flagged = abs(r["value"] - mean) / stdev > self.z_thresh
-        if not flagged:                 # don't poison history with outliers
-            hist.append(r["value"])
+        # ALWAYS append, even when flagged: a legitimate level shift (e.g. an
+        # appliance switching on) must become the new baseline, otherwise every
+        # subsequent reading is flagged forever. A one-off spike only inflates
+        # the window briefly (deque maxlen evicts it).
+        hist.append(r["value"])
         return flagged
 
     # ---- stage 3: aggregation ------------------------------------------------

@@ -19,6 +19,7 @@ messages are retried, not the whole batch (ReportBatchItemFailures).
 
 import json
 import os
+import time
 from decimal import Decimal
 
 import boto3
@@ -50,9 +51,17 @@ def to_item(rec: dict, node_id: str, batch_id: int) -> dict:
     return item
 
 
+ALERT_COOLDOWN = 300          # max one alert email per device per 5 min
+_last_alert: dict = {}        # survives between invocations of a warm Lambda
+
+
 def alert(rec: dict):
     if not TOPIC_ARN:
         return
+    now = time.time()
+    if now - _last_alert.get(rec["device_id"], 0) < ALERT_COOLDOWN:
+        return
+    _last_alert[rec["device_id"]] = now
     sns.publish(
         TopicArn=TOPIC_ARN,
         Subject=f"[SmartHome] anomaly: {rec['type']} in {rec['room']}",
@@ -62,7 +71,7 @@ def alert(rec: dict):
     )
 
 
-def handler(event, context):
+def lambda_handler(event, context):
     failures = []
     for msg in event["Records"]:
         try:
