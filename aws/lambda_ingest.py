@@ -51,17 +51,19 @@ def to_item(rec: dict, node_id: str, batch_id: int) -> dict:
     return item
 
 
-ALERT_COOLDOWN = 300          # max one alert email per device per 5 min
+ALERT_COOLDOWN = 600          # one alert email per 10 min across all devices
 _last_alert: dict = {}        # survives between invocations of a warm Lambda
+# NOTE: state is per Lambda container; concurrent/cold instances each have
+# their own timer. Production would keep this in DynamoDB/ElastiCache.
 
 
 def alert(rec: dict):
     if not TOPIC_ARN:
         return
     now = time.time()
-    if now - _last_alert.get(rec["device_id"], 0) < ALERT_COOLDOWN:
+    if now - _last_alert.get("global", 0) < ALERT_COOLDOWN:
         return
-    _last_alert[rec["device_id"]] = now
+    _last_alert["global"] = now
     sns.publish(
         TopicArn=TOPIC_ARN,
         Subject=f"[SmartHome] anomaly: {rec['type']} in {rec['room']}",
