@@ -1,0 +1,34 @@
+# SmartHome-Fog configuration
+# Any value can be overridden by env var, e.g. SHF_BROKER_HOST, SHF_ANOMALY_RATE
+
+broker:
+  host: localhost        # local Mosquitto broker
+  port: 1883
+
+rooms: [livingroom, bedroom, kitchen]
+
+# Per-sensor publish interval in seconds (configurable frequency — CA requirement)
+sensors:
+  temperature: { interval: 5 }
+  humidity:    { interval: 5 }
+  co2:         { interval: 10 }
+  motion:      { rate_per_min: 2 }   # Poisson event rate
+  power:       { interval: 2 }
+
+anomaly_rate: 0.0        # probability a reading is replaced by an anomaly (--anomaly-rate overrides)
+
+fog:
+  aggregation_window: 30 # seconds, avg/min/max window for continuous sensors
+  batch_size: 20         # dispatch when N processed records accumulated...
+  batch_timeout: 10      # ...or after this many seconds
+  zscore_threshold: 3.0  # anomaly detection sensitivity
+  dispatcher: local      # local | aws   (aws = AWS IoT Core, week 2)
+  buffer_db: buffer/fog_buffer.sqlite   # dir auto-created; docker volume mounts here
+
+aws:
+  endpoint: "a2rgwfvavy2olx-ats.iot.us-east-1.amazonaws.com"
+  port: 8883
+  topic: fog/node1/batch
+  cert: certs/device.pem.crt
+  key: certs/private.pem.key
+  ca: certs/AmazonRootCA1.pem

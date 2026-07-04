@@ -1,0 +1,31 @@
+# Full fog layer in one command:  docker compose up --build
+# mosquitto (local broker)  +  fog node  +  sensor simulator
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports: ["1883:1883"]
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped        # survives EC2 stop/start (Learner Lab)
+
+  fog:
+    build: .
+    depends_on: [mosquitto]
+    environment:
+      SHF_BROKER_HOST: mosquitto
+    volumes:
+      - ./certs:/app/certs:ro      # AWS IoT X.509 certs (aws mode)
+      - fogbuffer:/app/buffer      # persist offline buffer across restarts
+    restart: unless-stopped
+
+  simulator:
+    build: .
+    command: ["python", "-u", "sensors/simulator.py", "--config", "config.yaml"]
+    depends_on: [mosquitto]
+    environment:
+      SHF_BROKER_HOST: mosquitto
+      SHF_ANOMALY_RATE: "0.02"
+    restart: unless-stopped
+
+volumes:
+  fogbuffer:
