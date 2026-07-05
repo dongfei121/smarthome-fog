@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartHome-Fog Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#0f1420; --card:#1a2233; --line:#2a3550; --tx:#e8edf7; --mut:#8fa0bf; --ok:#38d39f; --bad:#ff5d73; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--tx); font:14px/1.5 system-ui, sans-serif; padding:24px; }
+  h1 { font-size:20px; } h2 { font-size:15px; color:var(--mut); margin:22px 0 10px; }
+  .sub { color:var(--mut); font-size:12px; margin-top:4px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px; margin-top:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h3 { font-size:13px; color:var(--mut); text-transform:capitalize; }
+  .vals { margin-top:8px; display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; font-size:13px; }
+  .vals b { font-size:16px; }
+  .anom { color:var(--bad); }
+  .charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
+  .chartbox { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; height:240px; }
+  select { background:var(--card); color:var(--tx); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:10px; overflow:hidden; }
+  th,td { padding:8px 12px; text-align:left; border-bottom:1px solid var(--line); font-size:13px; }
+  th { color:var(--mut); font-weight:500; }
+  #status { float:right; font-size:12px; color:var(--mut); }
+</style>
+</head>
+<body>
+
+<h1>SmartHome-Fog <span id="status">connecting…</span></h1>
+<div class="sub">Sensor → Fog (EC2/Docker) → IoT Core → SQS → Lambda → DynamoDB · polled every <span id="ivl">15</span>s</div>
+
+<h2>Rooms — latest readings</h2>
+<div class="cards" id="cards"></div>
+
+<h2>History (last hour) — room: <select id="roomSel"></select></h2>
+<div class="charts">
+  <div class="chartbox"><canvas id="ch-temperature"></canvas></div>
+  <div class="chartbox"><canvas id="ch-humidity"></canvas></div>
+  <div class="chartbox"><canvas id="ch-co2"></canvas></div>
+  <div class="chartbox"><canvas id="ch-power"></canvas></div>
+</div>
+
+<h2>Anomaly alerts (24h)</h2>
+<table><thead><tr><th>time</th><th>device</th><th>room</th><th>type</th><th>value</th></tr></thead>
+<tbody id="alerts"></tbody></table>
+
+<script>
+/* ======= CONFIG: paste your API Gateway invoke URL here (no trailing /) ======= */
+const API_BASE = "https://i1g6jmk44k.execute-api.us-east-1.amazonaws.com";
+const POLL_S = 15;
+const ROOMS = ["livingroom", "bedroom", "kitchen"];
+const CHART_TYPES = ["temperature", "humidity", "co2", "power"];
+const UNITS = { temperature:"°C", humidity:"%", co2:"ppm", power:"W", motion:"" };
+
+const charts = {};
+const fmtT = ts => new Date(ts*1000).toLocaleTimeString();
+
+function mkCharts() {
+  if (typeof Chart === "undefined") return;  // CDN blocked: keep cards/alerts working
+  for (const t of CHART_TYPES) {
+    charts[t] = new Chart(document.getElementById("ch-"+t), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: `${t} (${UNITS[t]})`, data: [],
+              borderWidth: 2, pointRadius: 0, tension: .3 }] },
+      options: { maintainAspectRatio:false, animation:false,
+        plugins:{ legend:{ labels:{ color:"#e8edf7" } } },
+        scales:{ x:{ ticks:{ color:"#8fa0bf", maxTicksLimit:8 }, grid:{ color:"#2a3550" } },
+                 y:{ ticks:{ color:"#8fa0bf" }, grid:{ color:"#2a3550" } } } }
+    });
+  }
+}
+
+async function jget(path) {
+  const r = await fetch(API_BASE + path);
+  if (!r.ok) throw new Error(path + " -> " + r.status);
+  return r.json();
+}
+
+function renderCards(devices) {
+  const byRoom = {};
+  for (const d of devices) (byRoom[d.room] ??= []).push(d);
+  document.getElementById("cards").innerHTML = ROOMS.map(room => {
+    const ds = byRoom[room] || [];
+    const rows = ds.map(d => {
+      const v = d.type === "motion" ? "event " + fmtT(d.ts)
+              : `${(+d.value).toFixed(1)} ${UNITS[d.type]||d.unit}`;
+      return `<div>${d.type}</div><b class="${d.anomaly ? "anom" : ""}">${v}</b>`;
+    }).join("");
+    return `<div class="card"><h3>${room}</h3><div class="vals">${rows}</div></div>`;
+  }).join("");
+}
+
+async function refreshCharts(room) {
+  if (typeof Chart === "undefined") return;
+  await Promise.all(CHART_TYPES.map(async t => {
+    const j = await jget(`/history?device_id=${room}-${t}-01`);
+    const items = j.items || [];
+    const c = charts[t];
+    c.data.labels = items.map(i => fmtT(i.ts));
+    c.data.datasets[0].data = items.map(i => +i.value);
+    c.update();
+  }));
+}
+
+function renderAlerts(alerts) {
+  document.getElementById("alerts").innerHTML = (alerts||[]).slice(0,15).map(a =>
+    `<tr><td>${fmtT(a.ts)}</td><td>${a.device_id}</td><td>${a.room}</td>
+     <td>${a.type}</td><td class="anom">${(+a.value).toFixed(1)} ${UNITS[a.type]||""}</td></tr>`
+  ).join("") || `<tr><td colspan="5" style="color:var(--mut)">no anomalies in the last 24h</td></tr>`;
+}
+
+async function tick() {
+  const st = document.getElementById("status");
+  try {
+    const room = document.getElementById("roomSel").value;
+    const [latest, alerts] = await Promise.all([jget("/latest"), jget("/alerts")]);
+    renderCards(latest.devices);
+    renderAlerts(alerts.alerts);
+    await refreshCharts(room);
+    st.textContent = "live · updated " + new Date().toLocaleTimeString();
+    st.style.color = "var(--ok)";
+  } catch (e) {
+    st.textContent = "error: " + e.message;
+    st.style.color = "var(--bad)";
+  }
+}
+
+document.getElementById("ivl").textContent = POLL_S;
+const sel = document.getElementById("roomSel");
+sel.innerHTML = ROOMS.map(r => `<option>${r}</option>`).join("");
+sel.onchange = tick;
+mkCharts();
+tick();
+setInterval(tick, POLL_S * 1000);
+</script>
+</body>
+</html>
