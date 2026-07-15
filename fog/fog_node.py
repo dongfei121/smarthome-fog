@@ -156,10 +156,12 @@ class FogNode:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "..", "config.yaml"))
+    ap.add_argument("--config",
+                    default=os.path.join(os.path.dirname(__file__),
+                                         "..", "config.yaml"))
     args = ap.parse_args()
-    with open(args.config) as f:
-        cfg = yaml.safe_load(f)
+    with open(args.config) as fh:
+        cfg = yaml.safe_load(fh)
     cfg["broker"]["host"] = os.getenv("SHF_BROKER_HOST", cfg["broker"]["host"])
     FogNode(cfg).run()
 

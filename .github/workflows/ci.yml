@@ -1,0 +1,68 @@
+# CI/CD pipeline (report: Implementation / continuous integration section)
+#
+# CI  (every push/PR): flake8 lint + pytest unit tests + package Lambda zips
+# CD  (manual trigger): deploy both Lambda functions with the AWS CLI.
+#     Learner Lab credentials rotate per session, so deployment is a
+#     workflow_dispatch job — paste fresh credentials into repo Secrets
+#     (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN),
+#     then press "Run workflow".
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:        # enables the manual deploy job
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint (flake8)
+        run: flake8 .
+      - name: Unit tests (pytest)
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+        run: pytest tests/ -v
+      - name: Package Lambda artifacts
+        run: |
+          mkdir -p dist
+          (cd aws && zip -q ../dist/ingest.zip lambda_ingest.py)
+          (cd aws && zip -q ../dist/query.zip lambda_query.py)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lambda-zips
+          path: dist/
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package
+        run: |
+          mkdir -p dist
+          cd aws
+          cp lambda_ingest.py lambda_function.py && zip -q ../dist/ingest.zip lambda_function.py && rm lambda_function.py
+          cp lambda_query.py lambda_function.py && zip -q ../dist/query.zip lambda_function.py && rm lambda_function.py
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+      - name: Deploy Lambdas
+        run: |
+          aws lambda update-function-code --function-name smarthome-ingest \
+            --zip-file fileb://dist/ingest.zip
+          aws lambda update-function-code --function-name smarthome-query \
+            --zip-file fileb://dist/query.zip

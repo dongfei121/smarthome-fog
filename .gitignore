@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+venv/
+mqtt-env/
+certs/
+*.sqlite
+*.sqlite-journal
+buffer/
+OUTAGE
+nohup.out
+.pytest_cache/

@@ -123,7 +123,9 @@ class SensorDevice(threading.Thread):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "..", "config.yaml"))
+    ap.add_argument("--config",
+                    default=os.path.join(os.path.dirname(__file__),
+                                         "..", "config.yaml"))
     ap.add_argument("--anomaly-rate", type=float, default=None)
     args = ap.parse_args()
 
